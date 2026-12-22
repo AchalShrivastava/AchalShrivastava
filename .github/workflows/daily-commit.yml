@@ -1,0 +1,74 @@
+name: Daily Profile README Update
+
+on:
+  schedule:
+    # 18:45 UTC = 12:15 AM IST (UTC+5:30)
+    - cron: "45 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-profile-readme-update
+  cancel-in-progress: false
+
+jobs:
+  update-readme:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update README with daily HTML comment
+        id: update
+        run: |
+          if [ ! -f README.md ]; then
+            echo "::error::Root README.md not found."
+            exit 1
+          fi
+
+          CURRENT_DATE="$(TZ='Asia/Kolkata' date +'%Y-%m-%d')"
+          COMMENT="<!-- daily-update: ${CURRENT_DATE} -->"
+
+          echo "date=${CURRENT_DATE}" >> "$GITHUB_OUTPUT"
+
+          if grep -qF -- "$COMMENT" README.md; then
+            echo "Comment for ${CURRENT_DATE} already exists. Skipping update."
+            exit 0
+          fi
+
+          if [ -s README.md ] && [ "$(tail -c1 README.md | wc -l)" -eq 0 ]; then
+            printf '\n' >> README.md
+          fi
+
+          printf '%s\n' "$COMMENT" >> README.md
+
+      - name: Commit and push README update
+        env:
+          GIT_USER: ${{ github.repository_owner }}
+          GIT_EMAIL: ${{ secrets.GIT_EMAIL }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CURRENT_DATE: ${{ steps.update.outputs.date }}
+        run: |
+          if [ -z "$GIT_EMAIL" ]; then
+            echo "::error::Repository secret GIT_EMAIL is not configured."
+            exit 1
+          fi
+
+          git config user.name "$GIT_USER"
+          git config user.email "$GIT_EMAIL"
+
+          git add -- README.md
+
+          if git diff --cached --quiet -- README.md; then
+            echo "No changes to commit. Skipping commit and push."
+            exit 0
+          fi
+
+          git commit -m "chore: daily README update (${CURRENT_DATE})"
+          git push origin "HEAD:${DEFAULT_BRANCH}"
